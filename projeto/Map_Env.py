@@ -51,7 +51,7 @@ class Map(Environment):
 
         for target, value in zip(target_positions, target_values):
             self.print(f"Target {value} is at {target}")
-            self.create(Percept("target", (target, value)))
+            self.create(Percept("target", (target, value), "targets")) # Grupo próprio para os walkers poderem perceber
         for wall in positions[0]:
             self.create(Percept("wall", wall))
         self.create(Percept("position", positions[1], listed))

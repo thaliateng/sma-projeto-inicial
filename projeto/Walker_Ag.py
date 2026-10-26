@@ -1,7 +1,6 @@
 from maspy import *
 from maspy.learning import *
 from collections import deque
-from random import choice
 import heapq
 
 def draw_ascii_map(graph, walls=None, target=None):
@@ -133,10 +132,19 @@ def astar_direction(ag, position, target):
         direction = "right" if dx > 0 else "left"
     return direction
 
+def choose_target(position, targets):
+    # Escolhe o alvo com maior (valor - distância de Manhattan)
+    def score(item):
+        (tx, ty), value = item
+        return value - (abs(tx - position[0]) + abs(ty - position[1]))
+    return max(targets.items(), key=score)
+
 class Walker(Agent):
     def __init__(self, name, map: Environment, episodes: int):
         super().__init__(name, max_intentions=1)
         self.filter_perceptions(add, focus, self.my_name)
+        self.filter_perceptions(add, focus, "targets") # Percebe os alvos (posição e valor)
+        self.chosen_target = None
         #self.show_slct = True
         #self.show_cycle = True
         model = EnvModel(map, self, True)
@@ -178,10 +186,21 @@ class Walker(Agent):
                 self.print(f"Driver {self.my_name} found a wall at {wall_pos} added to {walls}")
                 self.send(broadcast, tell, Belief("Sent_Walls", walls))
 
-    @pl(gain, Goal("move"), Belief("target", (Any,Any)) & Belief("agt_position", (Any,Any), "Map"))
-    def best_move(self, src, target, position):
-        direction = astar_direction(self, position, target) 
-        self.print(f'Knowing target {target} and my position {position}  - moving {direction}')
+    @pl(gain, Goal("move"), Belief("target", (Any,Any), "Map") & Belief("agt_position", (Any,Any), "Map"))
+    def best_move(self, src, _target, position):
+        # Reavalia a escolha a cada passo: se o alvo escolhido sumiu, troca para o melhor restante
+        target_beliefs = self.get(Belief("target", (Any,Any), "Map"), all=True)
+        targets = {b.values[0]: b.values[1] for b in target_beliefs}
+        target, value = choose_target(position, targets)
+        if target != self.chosen_target:
+            if self.chosen_target is not None and self.chosen_target not in targets:
+                self.print(f"Target at {self.chosen_target} is gone, switching to {target} (value {value})")
+            else:
+                self.print(f"Chose target {target} (value {value})")
+            self.chosen_target = target
+
+        direction = astar_direction(self, position, target)
+        self.print(f'Chasing target {target} (value {value}) from {position} - moving {direction}')
         if direction != "stay": self.move(direction)
         
         self.perceive("Map") # Manual Perception of Map
@@ -190,29 +209,13 @@ class Walker(Agent):
         if not self.has(Belief("arrived_target", (Any,Any), "Map")):
             return False # Retries current event
         else:
-            self.print(f"Driver {self.my_name} arrived at {target}")
+            self.print(f"Driver {self.my_name} captured target at {target} (value {value})")
             self.stop_cycle()
-            
-    @pl(gain, Goal("move"), Belief("agt_position", (Any,Any), "Map"))
-    def make_move(self, src, position):
-        if self.has(Belief("use_learn")):
-            direction, _ = self.get_best_action("Map",(position,))
-            self.print(f"From {position} Moving on a Learned Direction ({direction})")
-        else:
-            direction = choice(["up", "down", "left", "right"])
-            self.print(f"From {position} Moving on a Random Direction ({direction})")
-        self.move(direction) # Move Action
 
-        self.perceive("Map") # Manual Perception of Map
-        self.update_map(position, direction) # Update of Map/Wall Beliefs
-            
-        if not self.has(Belief("arrived_target", (Any,Any), "Map")):
-            return False # Retries current event 
-        
-        target = self.get(Belief("arrived_target", (Any,Any), "Map"))
-        self.print(f"Driver {self.my_name} arrived at {target} first, sending target")
-        self.send(broadcast, tell, Belief("target", target.values))
-        self.print(f"Driver {self.my_name} finished broadcast")
+    @pl(gain, Goal("move"), Belief("agt_position", (Any,Any), "Map"))
+    def no_targets(self, src, position):
+        # Só é escolhido quando o walker não percebe mais nenhum alvo
+        self.print(f"No targets left on the map, stopping at {position}")
         self.stop_cycle()
     
     @pl(gain, Belief("Sent_Graph", Any), plan_type=atomic)
