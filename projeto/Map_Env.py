@@ -1,0 +1,137 @@
+from maspy import *
+from maspy.learning import *
+from collections import deque
+import random
+
+def generate_map_with_walls(width, height, targets, wall_prob=0.1, max_attempts=2000):
+    def neighbors(x, y):
+        for dx, dy in [(-1,0), (1,0), (0,-1), (0,1)]:
+            nx, ny = x+dx, y+dy
+            if 0 <= nx < width and 0 <= ny < height:
+                yield nx, ny
+
+    # Alvos e seus vizinhos nunca recebem parede (alvos longe das paredes)
+    no_walls = set(targets)
+    for t in targets:
+        no_walls.update(neighbors(*t))
+
+    for _ in range(max_attempts):
+        walls = {(x, y) for x in range(width) for y in range(height)
+                 if random.random() < wall_prob and (x, y) not in no_walls}
+
+        start = targets[0]
+        queue = deque([start])
+        reachable = {start}
+        while queue:
+            cx, cy = queue.popleft()
+            for nx, ny in neighbors(cx, cy):
+                if (nx, ny) not in walls and (nx, ny) not in reachable:
+                    reachable.add((nx, ny))
+                    queue.append((nx, ny))
+
+        total_open = width * height - len(walls)
+        if len(reachable) == total_open:
+            available = sorted(reachable)
+            return walls, available
+
+    raise RuntimeError("Failed to generate a valid map.")
+
+class Map(Environment):
+    def __init__(self, map_size=(10, 10), walls_prob=0.1, target_values=(10, 5, 3)):
+        super().__init__()
+        self.moves = {
+            "up": (0, -1),"down": (0, 1),
+            "right": (1, 0), "left": (-1, 0),
+        }
+        self.map_size = map_size
+        all_cells = [(x, y) for x in range(map_size[0]) for y in range(map_size[1])]
+        target_positions = random.sample(all_cells, len(target_values))
+        positions = generate_map_with_walls(map_size[0], map_size[1], target_positions, walls_prob, 2000)
+
+        for target, value in zip(target_positions, target_values):
+            self.print(f"Target {value} is at {target}")
+            self.create(Percept("target", (target, value)))
+        for wall in positions[0]:
+            self.create(Percept("wall", wall))
+        self.create(Percept("position", positions[1], listed))
+        self.possible_starts = "off-policy"
+    
+    def reset_positions(self, og_pos):
+        found_pos = self.get(Percept("arrived_target", (Any, Any)), all=True)
+        assert isinstance(found_pos, list)
+        self.delete(found_pos)
+        new_pos_prcpts = self.get(Percept("agt_position", (Any, Any)), all=True)
+        assert isinstance(new_pos_prcpts, list)
+        for pos_prcpt in new_pos_prcpts:
+            pos_prcpt.change(values=og_pos[pos_prcpt.group])
+
+    def get_targets(self):
+        # Retorna {posição: valor} de todos os alvos
+        targets = self.get(Percept("target", (Any, Any)), all=True)
+        assert isinstance(targets, list)
+        return {t.values[0]: t.values[1] for t in targets}
+
+    def on_connect(self, agt):
+        targets = self.get_targets()
+        free = [(x, y) for x in range(self.map_size[0]) for y in range(self.map_size[1])
+                if not self.has(Percept("wall", (x, y))) and (x, y) not in targets]
+
+        def min_dist(pos):
+            return min(abs(pos[0] - t[0]) + abs(pos[1] - t[1]) for t in targets)
+
+        # Começa exigindo distância > metade do mapa de todos os alvos e relaxa se não houver célula possível
+        min_required = self.map_size[0] / 2
+        while True:
+            candidates = [p for p in free if min_dist(p) > min_required]
+            if candidates:
+                break
+            min_required -= 1
+        start_pos = random.choice(candidates)
+        self.create(Percept("agt_position", start_pos, agt))
+        #print(f"MAP> Agent {agt} starts at {start_pos}")
+    
+    def moviment(self, position, direction):
+        dx, dy = self.moves[direction]
+        new_x = max(0, min(position[0] + dx, self.map_size[0] - 1))
+        new_y = max(0, min(position[1] + dy, self.map_size[1] - 1)) 
+        return new_x, new_y
+    
+    def move_transition(self, position, direction):
+        reward = -1
+        terminated = False
+        
+        new_position = self.moviment(position, direction)
+        targets = self.get_targets()
+        if new_position in targets:
+            reward = targets[new_position]
+            terminated = True
+        elif self.has(Percept("wall", new_position)) or position == new_position:
+            reward = -10
+        return new_position, reward, terminated
+    
+    @action(listed, ["up", "down", "left", "right"], move_transition)
+    def move(self, agt, direction):
+        position = self.get(Percept("agt_position", (Any, Any), agt), ck_group=True)
+        assert isinstance(position, Percept)
+        
+        wall_flag = False
+        pos = position.values
+        if direction == "stay":
+            new_pos = pos
+        else:
+            new_pos = self.moviment(pos, direction)
+            if self.has(Percept("wall", new_pos)):
+                wall_flag = True
+                new_pos = pos
+            else:
+                position.change(values=new_pos)
+        
+        n_pos = self.get(Percept("agt_position", (Any, Any), agt), ck_group=True).values
+        targets = self.get_targets()
+        if n_pos in targets:
+            self.print(f"{agt} in {pos} moves {direction} and arrived at {n_pos} (value {targets[n_pos]})")
+            self.create(Percept("arrived_target", n_pos, agt))
+        elif wall_flag:
+            self.print(f"{agt} in {pos} moves {direction} but hits a wall")
+        else:
+            self.print(f"{agt} in {pos} moves {direction} to {n_pos}")
