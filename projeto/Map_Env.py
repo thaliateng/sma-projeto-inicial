@@ -37,8 +37,9 @@ def generate_map_with_walls(width, height, targets, wall_prob=0.1, max_attempts=
     raise RuntimeError("Failed to generate a valid map.")
 
 class Map(Environment):
-    def __init__(self, map_size=(10, 10), walls_prob=0.1, target_values=(10, 5, 3)):
+    def __init__(self, map_size=(10, 10), walls_prob=0.1, target_values=(10, 5, 3), remove_captured=True):
         super().__init__()
+        self.remove_captured = remove_captured # Se True, o alvo some do mapa ao ser capturado
         self.moves = {
             "up": (0, -1),"down": (0, 1),
             "right": (1, 0), "left": (-1, 0),
@@ -66,10 +67,21 @@ class Map(Environment):
             pos_prcpt.change(values=og_pos[pos_prcpt.group])
 
     def get_targets(self):
-        # Retorna {posição: valor} de todos os alvos
+        # Retorna {posição: valor} de todos os alvos ainda no mapa
+        if not self.has(Percept("target", (Any, Any))):
+            return {}
         targets = self.get(Percept("target", (Any, Any)), all=True)
         assert isinstance(targets, list)
         return {t.values[0]: t.values[1] for t in targets}
+
+    def capture_target(self, agt, position, value):
+        # Registra quem capturou o alvo e, se configurado, remove o alvo do mapa
+        self.create(Percept("captured", (position, value, agt)))
+        self.print(f"Target {value} at {position} captured by {agt}")
+        if self.remove_captured:
+            target = self.get(Percept("target", (position, value)))
+            self.delete([target])
+            self.print(f"Target {value} at {position} removed from the map")
 
     def on_connect(self, agt):
         targets = self.get_targets()
@@ -131,6 +143,7 @@ class Map(Environment):
         if n_pos in targets:
             self.print(f"{agt} in {pos} moves {direction} and arrived at {n_pos} (value {targets[n_pos]})")
             self.create(Percept("arrived_target", n_pos, agt))
+            self.capture_target(agt, n_pos, targets[n_pos])
         elif wall_flag:
             self.print(f"{agt} in {pos} moves {direction} but hits a wall")
         else:
