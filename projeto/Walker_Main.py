@@ -9,7 +9,7 @@ from threading import Thread
 from time import sleep
 
 def run_simulation(map):
-    # start_system bloqueia até todos os walkers pararem; depois imprime o resumo
+    # [NOVO] start_system bloqueia até todos os walkers pararem; depois imprime o resumo
     Admin().start_system()
     map.print_summary()
 
@@ -19,6 +19,7 @@ if __name__ == '__main__':
     menu = MenuScreen()
     settings = menu.loop()
     if settings:
+        # [ALTERADO] O menu agora também devolve o limite de passos
         map_size, walls_perc, num_walkers, episodes, max_steps = settings
         map = Map(map_size, walls_perc, max_steps=max_steps)
         walkers = []
@@ -26,7 +27,7 @@ if __name__ == '__main__':
             wlk = Walker("wk", map, episodes)
             walkers.append(wlk)
         Admin().slow_cycle_by(0.2)
-        Thread(target=run_simulation, args=(map,), daemon=True).start()
+        Thread(target=run_simulation, args=(map,), daemon=True).start() # [ALTERADO] Roda a simulação e imprime o resumo no fim
         #Thread(target=start_interface, daemon=True).start()
         vis = MapVisualizer(map)
         vis.loop()

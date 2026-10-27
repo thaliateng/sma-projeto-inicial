@@ -142,7 +142,7 @@ class MapVisualizer:
         for y in range(0, self.env.map_size[1]*self.cell_size, self.cell_size):
             pygame.draw.line(self.screen, GRID_COLOR, (0, y), (self.env.map_size[0]*self.cell_size, y))
 
-        # draw targets
+        # [ALTERADO] Desenha todos os alvos ainda no mapa, cada um com o seu valor
         for (tx, ty), value in self.env.get_targets().items():
             cx, cy = tx * self.cell_size, ty * self.cell_size
             pygame.draw.line(self.screen, TARGET_COLOR,
@@ -243,9 +243,9 @@ class MenuScreen:
             TextInput((200, 140, 100, 25), "Walls %:", "20"),
             TextInput((200, 200, 100, 25), "Agents:", "6"),
             TextInput((200, 240, 100, 25), "Episodes:", "2000"),
-            TextInput((200, 280, 100, 25), "Max Steps:", "300")
+            TextInput((200, 280, 100, 25), "Max Steps:", "300") # [NOVO] Limite de passos de cada walker
         ]
-        self.start_button = Button((175, 330, 150, 50), "Start Simulation", self.start)
+        self.start_button = Button((175, 330, 150, 50), "Start Simulation", self.start) # [ALTERADO] Desceu para dar espaço ao novo campo
         self.done = False
         self.settings = None
 
@@ -256,8 +256,8 @@ class MenuScreen:
             walls_perc = float(self.inputs[2].text)/100
             agents = int(self.inputs[3].text)
             episodes = int(self.inputs[4].text)
-            max_steps = int(self.inputs[5].text)
-            self.settings = ((width, height), walls_perc, agents, episodes, max_steps)
+            max_steps = int(self.inputs[5].text) # [NOVO]
+            self.settings = ((width, height), walls_perc, agents, episodes, max_steps) # [ALTERADO] Inclui max_steps
             self.done = True
         except ValueError:
             print("Invalid input")
