@@ -134,14 +134,14 @@ def astar_direction(ag, position, target):
     return direction
 
 def choose_target(position, targets):
-    # Escolhe o alvo com maior (valor - distância de Manhattan)
+    # [NOVO] Escolhe o alvo com maior (valor - distância de Manhattan)
     def score(item):
         (tx, ty), value = item
         return value - (abs(tx - position[0]) + abs(ty - position[1]))
     return max(targets.items(), key=score)
 
 def explore_direction(ag, position):
-    # Prefere vizinhos ainda não visitados (fora do Path_Graph) e evita paredes conhecidas
+    # [NOVO] Prefere vizinhos ainda não visitados (fora do Path_Graph) e evita paredes conhecidas
     map_graph = ag.get(Belief("Path_Graph", Any)).values
     walls = ag.get(Belief("Wall_Set", Any)).values
     moves = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
@@ -154,11 +154,12 @@ class Walker(Agent):
     def __init__(self, name, map: Environment, episodes: int):
         super().__init__(name, max_intentions=1)
         self.filter_perceptions(add, focus, self.my_name)
-        self.vision_radius = map.vision_radius
-        self.num_targets = map.num_targets
+        # [NOVO] Configurações lidas do Map e estado da competição
+        self.vision_radius = map.vision_radius # Para saber quando um alvo que deveria estar visível sumiu
+        self.num_targets = map.num_targets # Só a quantidade de alvos, não onde estão
         self.max_steps = map.max_steps
         self.steps_taken = 0
-        self.chosen_target = None
+        self.chosen_target = None # Alvo perseguido no momento
         #self.show_slct = True
         #self.show_cycle = True
         model = EnvModel(map, self, True)
@@ -201,13 +202,13 @@ class Walker(Agent):
                 self.send(broadcast, tell, Belief("Sent_Walls", walls))
 
     def known_targets(self):
-        # Alvos que este walker descobriu sozinho: {posição: valor}
+        # [NOVO] Alvos que este walker descobriu sozinho: {posição: valor}
         # (has() não aceita Any em crenças próprias, por isso o get)
         targets = self.get(Belief("Target", (Any,Any)), all=True) or []
         return {b.values[0]: b.values[1] for b in targets}
 
     def update_targets(self, position):
-        # Guarda os alvos que estão no raio de visão (alvos descobertos NÃO são enviados aos outros)
+        # [NOVO] Guarda os alvos que estão no raio de visão (alvos descobertos NÃO são enviados aos outros)
         seen = {b.values for b in self.get(Belief("seen_target", (Any,Any), "Map"), all=True) or []}
         for target_value in seen:
             if not self.has(Belief("Target", target_value)) and not self.has(Belief("Captured_Target", target_value)):
@@ -221,6 +222,7 @@ class Walker(Agent):
                 self.print(f"Target at {target} (value {value}) is no longer there")
 
     def step(self, position, direction):
+        # [NOVO] Passo comum aos dois planos (antes o código estava repetido em cada plano).
         # Executa o movimento e atualiza o conhecimento; retorna True se o walker parou (captura ou limite de passos)
         if direction != "stay": self.move(direction)
         self.steps_taken += 1
@@ -234,6 +236,7 @@ class Walker(Agent):
             new_pos = self.get(Belief("agt_position", (Any,Any), "Map")).values
             self.update_targets(new_pos)
             return False
+        # [ALTERADO] Ao capturar, anuncia só a captura (posição e valor) em vez de enviar o alvo para os outros perseguirem
         captured = self.get(Belief("arrived_target", (Any,Any), "Map")).values
         self.print(f"Driver {self.my_name} captured target at {captured[0]} (value {captured[1]}), announcing capture")
         if self.has(Belief("Target", captured)):
@@ -243,6 +246,8 @@ class Walker(Agent):
         self.stop_cycle()
         return True
 
+    # [ALTERADO] Plano "conhece o alvo": o contexto usa a crença Target (alvos descobertos pelo próprio walker)
+    # em vez do alvo recebido por broadcast, e escolhe entre vários alvos.
     @pl(gain, Goal("move"), Belief("Target", (Any,Any)) & Belief("agt_position", (Any,Any), "Map"))
     def best_move(self, src, _target, position):
         # Reavalia a escolha a cada passo entre os alvos conhecidos: valor - distância
@@ -263,6 +268,8 @@ class Walker(Agent):
         if not self.step(position, direction):
             return False # Retries current event
 
+    # [ALTERADO] Plano "não conhece o alvo" (era make_move): explora priorizando células não visitadas
+    # em vez de passo aleatório/aprendido, e para quando todos os alvos já foram capturados.
     @pl(gain, Goal("move"), Belief("agt_position", (Any,Any), "Map"))
     def explore(self, src, position):
         # Não conhece nenhum alvo: explora até descobrir um
@@ -281,7 +288,7 @@ class Walker(Agent):
 
     @pl(gain, Belief("Target_Captured", (Any,Any)), plan_type=atomic)
     def on_target_captured(self, src, captured):
-        # Anúncio de captura de outro walker: para de perseguir aquele alvo
+        # [NOVO] Anúncio de captura de outro walker: para de perseguir aquele alvo
         self.print(f"{src} announced capture of target at {captured[0]} (value {captured[1]})")
         if self.has(Belief("Target", captured)):
             self.rm(Belief("Target", captured))
@@ -301,7 +308,7 @@ class Walker(Agent):
 
     @pl(gain, Belief("Sent_Walls", Any), plan_type=atomic)
     def update_walls(self, src, sent_walls):
-        # Junta todas as paredes recebidas (antes só a primeira da lista era aproveitada)
+        # [ALTERADO] Junta todas as paredes recebidas (antes só a primeira da lista era aproveitada)
         wall_set = self.get(Belief("Wall_Set", Any))
         old_set = wall_set.values
         new_walls = [w for w in sent_walls if w not in old_set]
