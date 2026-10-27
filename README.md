@@ -83,25 +83,3 @@ Os trechos alterados estão marcados no código com `# [NOVO]` (código que não
 5. **Captura.** Quem chega primeiro a um alvo o captura. O alvo sai do mapa, e o walker anuncia a captura a todos (posição e valor). Quem recebe o anúncio para de perseguir aquele alvo. O walker que capturou encerra a sua participação.
 6. **Fim da simulação.** A simulação termina quando os 2 alvos forem capturados ou quando todos os walkers atingirem o limite de passos (**Max Steps**, padrão 300).
 7. **Vencedor.** Vence o walker com o **maior valor total capturado**. Em caso de empate, vence quem deu **menos passos**. Se ninguém capturou nada, não há vencedor.
-
-Exemplo de resumo:
-
-```
-==================================================
-RESUMO DA SIMULAÇÃO
-==================================================
-Fim: todos os alvos foram capturados
-
-Capturas:
-  wk_2 capturou o alvo de valor 5 em (4, 4) no passo 6
-  wk_1 capturou o alvo de valor 10 em (7, 2) no passo 13
-
-Walkers:
-  wk_1: 13 passos, valor total 10
-  wk_2: 6 passos, valor total 5
-  wk_3: 11 passos, valor total 0
-  wk_4: 10 passos, valor total 0
-
-Vencedor: wk_1 (valor 10, 13 passos)
-==================================================
-```
