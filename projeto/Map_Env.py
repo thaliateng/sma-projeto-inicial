@@ -37,11 +37,13 @@ def generate_map_with_walls(width, height, targets, wall_prob=0.1, max_attempts=
     raise RuntimeError("Failed to generate a valid map.")
 
 class Map(Environment):
-    def __init__(self, map_size=(10, 10), walls_prob=0.1, target_values=(10, 5), remove_captured=True, vision_radius=2):
+    def __init__(self, map_size=(10, 10), walls_prob=0.1, target_values=(10, 5), remove_captured=True, vision_radius=2, max_steps=300):
         super().__init__()
         self.remove_captured = remove_captured # Se True, o alvo some do mapa ao ser capturado
         self.vision_radius = vision_radius # Distância (Manhattan) em que um walker enxerga um alvo
         self.num_targets = len(target_values)
+        self.max_steps = max_steps # Limite de passos de cada walker
+        self.steps = {} # Passos dados por cada walker
         self.moves = {
             "up": (0, -1),"down": (0, 1),
             "right": (1, 0), "left": (-1, 0),
@@ -75,9 +77,18 @@ class Map(Environment):
         targets = self.get(Percept("target", (Any, Any)), all=True) or []
         return {t.values[0]: t.values[1] for t in targets}
 
+    def get_captures(self):
+        # Lista de capturas: (posição, valor, walker, passos até a captura)
+        if not self.has(Percept("captured", (Any, Any, Any, Any))):
+            return []
+        return [c.values for c in self.get(Percept("captured", (Any, Any, Any, Any)), all=True) or []]
+
+    def all_captured(self):
+        return len({(pos, value) for pos, value, _, _ in self.get_captures()}) >= self.num_targets
+
     def capture_target(self, agt, position, value):
         # Registra quem capturou o alvo e, se configurado, remove o alvo do mapa
-        self.create(Percept("captured", (position, value, agt)))
+        self.create(Percept("captured", (position, value, agt, self.steps.get(agt, 0))))
         self.print(f"Target {value} at {position} captured by {agt}")
         if self.remove_captured:
             target = self.get(Percept("target", (position, value)))
@@ -87,6 +98,39 @@ class Map(Environment):
             if seen:
                 self.delete(seen)
             self.print(f"Target {value} at {position} removed from the map")
+        if self.all_captured():
+            self.print("All targets captured - ending simulation")
+            Admin().stop_system()
+
+    def print_summary(self):
+        captures = self.get_captures()
+        agents = sorted(p.group for p in self.get(Percept("agt_position", (Any, Any)), all=True) or [])
+        reason = "todos os alvos foram capturados" if self.all_captured() else "limite de passos atingido / walkers pararam"
+
+        lines = ["", "=" * 50, "RESUMO DA SIMULAÇÃO", "=" * 50, f"Fim: {reason}", "", "Capturas:"]
+        for pos, value, agt, steps in sorted(captures, key=lambda c: c[3]):
+            lines.append(f"  {agt} capturou o alvo de valor {value} em {pos} no passo {steps}")
+        captured_set = {(pos, value) for pos, value, _, _ in captures}
+        for pos, value in self.get_targets().items():
+            if (pos, value) not in captured_set:
+                lines.append(f"  alvo de valor {value} em {pos} não foi capturado")
+
+        lines += ["", "Walkers:"]
+        totals = {agt: 0 for agt in agents}
+        for _, value, agt, _ in captures:
+            totals[agt] = totals.get(agt, 0) + value
+        for agt in agents:
+            lines.append(f"  {agt}: {self.steps.get(agt, 0)} passos, valor total {totals[agt]}")
+
+        # Critério: maior valor total capturado; empate -> menos passos
+        winners = [agt for agt in agents if totals[agt] > 0]
+        if winners:
+            winner = max(winners, key=lambda a: (totals[a], -self.steps.get(a, 0)))
+            lines.append(f"\nVencedor: {winner} (valor {totals[winner]}, {self.steps.get(winner, 0)} passos)")
+        else:
+            lines.append("\nSem vencedor: nenhum alvo foi capturado")
+        lines.append("=" * 50)
+        print("\n".join(lines))
 
     def update_vision(self, agt, position):
         # Cada walker só percebe os alvos dentro do seu raio de visão (percept do grupo do agente)
@@ -147,6 +191,7 @@ class Map(Environment):
         
         wall_flag = False
         pos = position.values
+        self.steps[agt] = self.steps.get(agt, 0) + 1
         if direction == "stay":
             new_pos = pos
         else:

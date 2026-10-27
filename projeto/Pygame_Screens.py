@@ -242,9 +242,10 @@ class MenuScreen:
             TextInput((200, 100, 100, 25), "Map Height:", "10"),
             TextInput((200, 140, 100, 25), "Walls %:", "20"),
             TextInput((200, 200, 100, 25), "Agents:", "6"),
-            TextInput((200, 240, 100, 25), "Episodes:", "2000")
+            TextInput((200, 240, 100, 25), "Episodes:", "2000"),
+            TextInput((200, 280, 100, 25), "Max Steps:", "300")
         ]
-        self.start_button = Button((175, 300, 150, 50), "Start Simulation", self.start)
+        self.start_button = Button((175, 330, 150, 50), "Start Simulation", self.start)
         self.done = False
         self.settings = None
 
@@ -255,7 +256,8 @@ class MenuScreen:
             walls_perc = float(self.inputs[2].text)/100
             agents = int(self.inputs[3].text)
             episodes = int(self.inputs[4].text)
-            self.settings = ((width, height), walls_perc, agents, episodes)
+            max_steps = int(self.inputs[5].text)
+            self.settings = ((width, height), walls_perc, agents, episodes, max_steps)
             self.done = True
         except ValueError:
             print("Invalid input")

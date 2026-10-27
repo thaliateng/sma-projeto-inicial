@@ -156,6 +156,8 @@ class Walker(Agent):
         self.filter_perceptions(add, focus, self.my_name)
         self.vision_radius = map.vision_radius
         self.num_targets = map.num_targets
+        self.max_steps = map.max_steps
+        self.steps_taken = 0
         self.chosen_target = None
         #self.show_slct = True
         #self.show_cycle = True
@@ -219,11 +221,16 @@ class Walker(Agent):
                 self.print(f"Target at {target} (value {value}) is no longer there")
 
     def step(self, position, direction):
-        # Executa o movimento e atualiza o conhecimento; retorna True se capturou um alvo
+        # Executa o movimento e atualiza o conhecimento; retorna True se o walker parou (captura ou limite de passos)
         if direction != "stay": self.move(direction)
+        self.steps_taken += 1
         self.perceive("Map") # Manual Perception of Map
         self.update_map(position, direction) # Update of Map/Wall Beliefs
         if not self.has(Belief("arrived_target", (Any,Any), "Map")):
+            if self.steps_taken >= self.max_steps:
+                self.print(f"Driver {self.my_name} reached the step limit ({self.max_steps}), stopping")
+                self.stop_cycle()
+                return True
             new_pos = self.get(Belief("agt_position", (Any,Any), "Map")).values
             self.update_targets(new_pos)
             return False
