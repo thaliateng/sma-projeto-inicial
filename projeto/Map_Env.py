@@ -37,7 +37,7 @@ def generate_map_with_walls(width, height, targets, wall_prob=0.1, max_attempts=
     raise RuntimeError("Failed to generate a valid map.")
 
 class Map(Environment):
-    def __init__(self, map_size=(10, 10), walls_prob=0.1, target_values=(10, 5, 3), remove_captured=True, vision_radius=2):
+    def __init__(self, map_size=(10, 10), walls_prob=0.1, target_values=(10, 5), remove_captured=True, vision_radius=2):
         super().__init__()
         self.remove_captured = remove_captured # Se True, o alvo some do mapa ao ser capturado
         self.vision_radius = vision_radius # Distância (Manhattan) em que um walker enxerga um alvo
