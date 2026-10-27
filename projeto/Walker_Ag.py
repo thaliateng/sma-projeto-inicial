@@ -2,6 +2,7 @@ from maspy import *
 from maspy.learning import *
 from collections import deque
 import heapq
+from random import choice
 
 def draw_ascii_map(graph, walls=None, target=None):
     if not graph:
@@ -139,11 +140,22 @@ def choose_target(position, targets):
         return value - (abs(tx - position[0]) + abs(ty - position[1]))
     return max(targets.items(), key=score)
 
+def explore_direction(ag, position):
+    # Prefere vizinhos ainda não visitados (fora do Path_Graph) e evita paredes conhecidas
+    map_graph = ag.get(Belief("Path_Graph", Any)).values
+    walls = ag.get(Belief("Wall_Set", Any)).values
+    moves = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
+    options = [(d, (position[0]+dx, position[1]+dy)) for d, (dx, dy) in moves.items()
+               if (position[0]+dx, position[1]+dy) not in walls]
+    unvisited = [d for d, nxt in options if nxt not in map_graph]
+    return choice(unvisited or [d for d, _ in options] or list(moves))
+
 class Walker(Agent):
     def __init__(self, name, map: Environment, episodes: int):
         super().__init__(name, max_intentions=1)
         self.filter_perceptions(add, focus, self.my_name)
-        self.filter_perceptions(add, focus, "targets") # Percebe os alvos (posição e valor)
+        self.vision_radius = map.vision_radius
+        self.num_targets = map.num_targets
         self.chosen_target = None
         #self.show_slct = True
         #self.show_cycle = True
@@ -155,14 +167,14 @@ class Walker(Agent):
         #print(f"Agent {self.my_name} starts at {state.values}")
         model.learn(qlearning, num_episodes=episodes)
         self.reset_knowledge()
-    
+
     def reset_knowledge(self):
         self.rm(Belief("Path_Graph", Any))
         self.add(Belief("Path_Graph", dict()))
         self.rm(Belief("Wall_Set", Any))
         self.add(Belief("Wall_Set", []))
         self.add(Goal("move"))
-    
+
     def update_map(self, position, direction):
         map_graph = self.get(Belief("Path_Graph", Any))
         wall_list = self.get(Belief("Wall_Set", Any))
@@ -186,11 +198,51 @@ class Walker(Agent):
                 self.print(f"Driver {self.my_name} found a wall at {wall_pos} added to {walls}")
                 self.send(broadcast, tell, Belief("Sent_Walls", walls))
 
-    @pl(gain, Goal("move"), Belief("target", (Any,Any), "Map") & Belief("agt_position", (Any,Any), "Map"))
+    def known_targets(self):
+        # Alvos que este walker descobriu sozinho: {posição: valor}
+        # (has() não aceita Any em crenças próprias, por isso o get)
+        targets = self.get(Belief("Target", (Any,Any)), all=True) or []
+        return {b.values[0]: b.values[1] for b in targets}
+
+    def update_targets(self, position):
+        # Guarda os alvos que estão no raio de visão (alvos descobertos NÃO são enviados aos outros)
+        seen = {b.values for b in self.get(Belief("seen_target", (Any,Any), "Map"), all=True) or []}
+        for target_value in seen:
+            if not self.has(Belief("Target", target_value)) and not self.has(Belief("Captured_Target", target_value)):
+                self.add(Belief("Target", target_value))
+                self.print(f"Discovered target at {target_value[0]} (value {target_value[1]})")
+        # Alvo conhecido que deveria estar visível mas não está mais: sumiu do mapa
+        for target, value in self.known_targets().items():
+            in_range = abs(target[0] - position[0]) + abs(target[1] - position[1]) <= self.vision_radius
+            if in_range and (target, value) not in seen:
+                self.rm(Belief("Target", (target, value)))
+                self.print(f"Target at {target} (value {value}) is no longer there")
+
+    def step(self, position, direction):
+        # Executa o movimento e atualiza o conhecimento; retorna True se capturou um alvo
+        if direction != "stay": self.move(direction)
+        self.perceive("Map") # Manual Perception of Map
+        self.update_map(position, direction) # Update of Map/Wall Beliefs
+        if not self.has(Belief("arrived_target", (Any,Any), "Map")):
+            new_pos = self.get(Belief("agt_position", (Any,Any), "Map")).values
+            self.update_targets(new_pos)
+            return False
+        captured = self.get(Belief("arrived_target", (Any,Any), "Map")).values
+        self.print(f"Driver {self.my_name} captured target at {captured[0]} (value {captured[1]}), announcing capture")
+        if self.has(Belief("Target", captured)):
+            self.rm(Belief("Target", captured))
+        self.add(Belief("Captured_Target", captured))
+        self.send(broadcast, tell, Belief("Target_Captured", captured))
+        self.stop_cycle()
+        return True
+
+    @pl(gain, Goal("move"), Belief("Target", (Any,Any)) & Belief("agt_position", (Any,Any), "Map"))
     def best_move(self, src, _target, position):
-        # Reavalia a escolha a cada passo: se o alvo escolhido sumiu, troca para o melhor restante
-        target_beliefs = self.get(Belief("target", (Any,Any), "Map"), all=True)
-        targets = {b.values[0]: b.values[1] for b in target_beliefs}
+        # Reavalia a escolha a cada passo entre os alvos conhecidos: valor - distância
+        self.update_targets(position)
+        targets = self.known_targets()
+        if not targets:
+            return False # Retries current event (vai cair no plano de exploração)
         target, value = choose_target(position, targets)
         if target != self.chosen_target:
             if self.chosen_target is not None and self.chosen_target not in targets:
@@ -201,23 +253,34 @@ class Walker(Agent):
 
         direction = astar_direction(self, position, target)
         self.print(f'Chasing target {target} (value {value}) from {position} - moving {direction}')
-        if direction != "stay": self.move(direction)
-        
-        self.perceive("Map") # Manual Perception of Map
-        self.update_map(position, direction) # Update of Map/Wall Beliefs
-        
-        if not self.has(Belief("arrived_target", (Any,Any), "Map")):
+        if not self.step(position, direction):
             return False # Retries current event
-        else:
-            self.print(f"Driver {self.my_name} captured target at {target} (value {value})")
-            self.stop_cycle()
 
     @pl(gain, Goal("move"), Belief("agt_position", (Any,Any), "Map"))
-    def no_targets(self, src, position):
-        # Só é escolhido quando o walker não percebe mais nenhum alvo
-        self.print(f"No targets left on the map, stopping at {position}")
-        self.stop_cycle()
-    
+    def explore(self, src, position):
+        # Não conhece nenhum alvo: explora até descobrir um
+        self.update_targets(position)
+        if self.known_targets():
+            return False # Retries current event (vai cair no plano de perseguição)
+        captured = self.get(Belief("Captured_Target", (Any,Any)), all=True) or []
+        if len(captured) >= self.num_targets:
+            self.print(f"All targets were captured, stopping at {position}")
+            self.stop_cycle()
+            return
+        direction = explore_direction(self, position)
+        self.print(f"From {position} exploring ({direction})")
+        if not self.step(position, direction):
+            return False # Retries current event
+
+    @pl(gain, Belief("Target_Captured", (Any,Any)), plan_type=atomic)
+    def on_target_captured(self, src, captured):
+        # Anúncio de captura de outro walker: para de perseguir aquele alvo
+        self.print(f"{src} announced capture of target at {captured[0]} (value {captured[1]})")
+        if self.has(Belief("Target", captured)):
+            self.rm(Belief("Target", captured))
+        if not self.has(Belief("Captured_Target", captured)):
+            self.add(Belief("Captured_Target", captured))
+
     @pl(gain, Belief("Sent_Graph", Any), plan_type=atomic)
     def update_graph(self, src, sent_graph):
         map_graph = self.get(Belief("Path_Graph", Any))
@@ -228,11 +291,13 @@ class Walker(Agent):
             else:
                 old_graph[node] |= neighbors
         map_graph.change(values=old_graph)
-    
+
     @pl(gain, Belief("Sent_Walls", Any), plan_type=atomic)
-    def update_walls(self, src, sent_graph):
+    def update_walls(self, src, sent_walls):
+        # Junta todas as paredes recebidas (antes só a primeira da lista era aproveitada)
         wall_set = self.get(Belief("Wall_Set", Any))
         old_set = wall_set.values
-        if sent_graph[0] not in old_set:
-            old_set.append(sent_graph[0])
+        new_walls = [w for w in sent_walls if w not in old_set]
+        if new_walls:
+            old_set.extend(new_walls)
             wall_set.change(values=old_set)

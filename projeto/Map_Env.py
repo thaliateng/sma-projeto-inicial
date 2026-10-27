@@ -37,9 +37,11 @@ def generate_map_with_walls(width, height, targets, wall_prob=0.1, max_attempts=
     raise RuntimeError("Failed to generate a valid map.")
 
 class Map(Environment):
-    def __init__(self, map_size=(10, 10), walls_prob=0.1, target_values=(10, 5, 3), remove_captured=True):
+    def __init__(self, map_size=(10, 10), walls_prob=0.1, target_values=(10, 5, 3), remove_captured=True, vision_radius=2):
         super().__init__()
         self.remove_captured = remove_captured # Se True, o alvo some do mapa ao ser capturado
+        self.vision_radius = vision_radius # Distância (Manhattan) em que um walker enxerga um alvo
+        self.num_targets = len(target_values)
         self.moves = {
             "up": (0, -1),"down": (0, 1),
             "right": (1, 0), "left": (-1, 0),
@@ -51,7 +53,7 @@ class Map(Environment):
 
         for target, value in zip(target_positions, target_values):
             self.print(f"Target {value} is at {target}")
-            self.create(Percept("target", (target, value), "targets")) # Grupo próprio para os walkers poderem perceber
+            self.create(Percept("target", (target, value)))
         for wall in positions[0]:
             self.create(Percept("wall", wall))
         self.create(Percept("position", positions[1], listed))
@@ -70,8 +72,7 @@ class Map(Environment):
         # Retorna {posição: valor} de todos os alvos ainda no mapa
         if not self.has(Percept("target", (Any, Any))):
             return {}
-        targets = self.get(Percept("target", (Any, Any)), all=True)
-        assert isinstance(targets, list)
+        targets = self.get(Percept("target", (Any, Any)), all=True) or []
         return {t.values[0]: t.values[1] for t in targets}
 
     def capture_target(self, agt, position, value):
@@ -81,7 +82,24 @@ class Map(Environment):
         if self.remove_captured:
             target = self.get(Percept("target", (position, value)))
             self.delete([target])
+            # Quem estava vendo o alvo deixa de ver
+            seen = self.get(Percept("seen_target", (position, value)), all=True) if self.has(Percept("seen_target", (position, value))) else None
+            if seen:
+                self.delete(seen)
             self.print(f"Target {value} at {position} removed from the map")
+
+    def update_vision(self, agt, position):
+        # Cada walker só percebe os alvos dentro do seu raio de visão (percept do grupo do agente)
+        visible = {(t, v) for t, v in self.get_targets().items()
+                   if abs(t[0] - position[0]) + abs(t[1] - position[1]) <= self.vision_radius}
+        seen_pattern = Percept("seen_target", (Any, Any), agt)
+        seen = (self.get(seen_pattern, all=True, ck_group=True) if self.has(seen_pattern, ck_group=True) else None) or []
+        for prcpt in seen:
+            if prcpt.values not in visible:
+                self.delete([prcpt])
+        seen_values = {prcpt.values for prcpt in seen}
+        for target_value in visible - seen_values:
+            self.create(Percept("seen_target", target_value, agt))
 
     def on_connect(self, agt):
         targets = self.get_targets()
@@ -100,6 +118,7 @@ class Map(Environment):
             min_required -= 1
         start_pos = random.choice(candidates)
         self.create(Percept("agt_position", start_pos, agt))
+        self.update_vision(agt, start_pos)
         #print(f"MAP> Agent {agt} starts at {start_pos}")
     
     def moviment(self, position, direction):
@@ -142,9 +161,10 @@ class Map(Environment):
         targets = self.get_targets()
         if n_pos in targets:
             self.print(f"{agt} in {pos} moves {direction} and arrived at {n_pos} (value {targets[n_pos]})")
-            self.create(Percept("arrived_target", n_pos, agt))
+            self.create(Percept("arrived_target", (n_pos, targets[n_pos]), agt))
             self.capture_target(agt, n_pos, targets[n_pos])
         elif wall_flag:
             self.print(f"{agt} in {pos} moves {direction} but hits a wall")
         else:
             self.print(f"{agt} in {pos} moves {direction} to {n_pos}")
+        self.update_vision(agt, n_pos)
